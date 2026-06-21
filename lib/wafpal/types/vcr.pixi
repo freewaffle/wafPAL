@@ -1,0 +1,16 @@
+#define __WP_VCR_FIELDS 8
+
+#define WP_VCR_X_SHIFT 0
+#define WP_VCR_BRIGHTNESS 1
+
+fn wp_vcr_new($tag) {
+    logf("vcr_new: \"%s\"\n", $tag)
+    $state = new(__WP_VCR_FIELDS, 1, INT16)
+    if $state != -1 {
+        clean($state)
+        ret($state)
+    } else {
+        logf("vcr_new: \"%s\" allocation failed!\n", $tag)
+        halt
+    }
+}

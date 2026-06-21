@@ -1,0 +1,1 @@
+#define WP_STR_EQ(S1, S2) (strcmp((S1), (S2)) == 0)

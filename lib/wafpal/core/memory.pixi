@@ -1,0 +1,80 @@
+wp_nearest_cid  = -1
+wp_furthest_cid = -1
+
+#define INC_FURTHEST_CID(CID) \
+    if CID > wp_furthest_cid {\
+        wp_furthest_cid = CID;\
+    }\
+    if wp_nearest_cid == -1 {\
+        wp_nearest_cid = WP_MAX(0, CID - 1);\
+    }
+
+fn wp_get_type_str($code) {
+    if $code == 0 { ret("INT8") }
+    if $code == 1 { ret("INT16") }
+    if $code == 2 { ret("INT32") }
+    // 3 = INT64?
+    if $code == 4 { ret("FLOAT32") }
+    ret("unknown")
+}
+
+fn wp_cnew($x, $y, $type, $tag, $default_value) {
+    logf("cnew: \"%s\", %dx%d (%d), type %s\n", $tag, $x, $y, $x*$y, wp_get_type_str($type))
+
+    $c = new($x, $y, $type)
+    if $c != -1 {
+        clean($c, $default_value)
+        INC_FURTHEST_CID($c)
+        ret($c)
+    } else {
+        logf("cnew: \"%s\": allocation failed!\n", $tag)
+        halt
+    }
+}
+
+fn wp_cload($path, $opts, $safe) {
+    $c = load($path, $opts)
+    if $c != -1 {
+        $x = get_xsize($c)
+        $y = get_ysize($c)
+        $type = get_type($c)
+        logf("cload: \"%s\", %dx%d (%d), type %s\n", $path, $x, $y, $x*$y, wp_get_type_str($type))
+        INC_FURTHEST_CID($c)
+        ret($c)
+    } else {
+        logf("cload: \"%s\" failed!\n", $path)
+        if $safe {
+            halt
+        } else {
+            ret(-1)
+        }
+    }
+}
+
+fn wp_cremove($c) {
+    if $c > 0 {
+        remove($c)
+    } else {
+        logf("cremove: bad container (%d)\n", $c)
+    }
+}
+
+fn wp_print_memory_stats() {
+    logf("memory stats:\n")
+    logf("\tnearest  CID: %d\n", wp_nearest_cid)
+    logf("\tfurthest CID: %d\n", wp_furthest_cid)
+    logf("\tmax allocated Cs: %d\n", wp_furthest_cid - wp_nearest_cid)
+}
+
+// fn wp_cremove_bulk(/* vararg */) {
+//     for ($arg_n = 0; $arg_n < $0; $arg_n + 1) {
+//         $c = $[$arg_n]
+//         if $c > 0 {
+//             remove($c)
+//         } else {
+//             logf("cremove: arg %d: bad container\n", $arg_n+1)
+//         }
+//     }
+// }
+
+#undef INC_FURTHEST_CID

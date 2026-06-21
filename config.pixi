@@ -1,0 +1,8 @@
+/* TESTS ----------------------------------- */
+
+// perform tests before starting the app?
+// #define ENABLE_TESTS
+
+#define HALT_AFTER_FIRST_FAILED_TEST 1
+
+/* ----------------------------------------- */

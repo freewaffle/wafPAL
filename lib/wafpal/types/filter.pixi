@@ -1,0 +1,50 @@
+#define WP_FILTER_ENABLED       0
+#define WP_FILTER_MODE          1
+#define WP_FILTER_IS_BUILTIN    2
+#define WP_FILTER_PIXI_FUNC     3
+#define WP_FILTER_FILANG_FUNC   4
+#define WP_FILTER_NAME          5
+#define WP_FILTER_VALUE_TYPE    6
+#define WP_FILTER_VALUE         7
+#define WP_FILTER_NUM_MIN       8
+#define WP_FILTER_NUM_MAX       9
+/* --------------------------- */
+#define WP_FILTER_FIELDS        10
+
+#define WP_FILTMODE_FULLFRAME   0
+#define WP_FILTMODE_PER_PIXEL   1
+
+#define WP_VALTYPE_NONE         0
+#define WP_VALTYPE_NUMBER       1
+
+fn wp_filter_new(
+    $name,
+    $enabled,
+    $mode,
+    $is_builtin,
+    $pixi_fn,
+    $filang_fn
+) {
+    $filter = wp_cnew(WP_FILTER_FIELDS, 1, FLOAT32, "WafPAL filter", -1)
+    remove_props($filter)
+    $filter[WP_FILTER_ENABLED] = $enabled
+    $filter[WP_FILTER_MODE] = $mode
+    $filter[WP_FILTER_IS_BUILTIN] = $is_builtin
+    $filter[WP_FILTER_PIXI_FUNC] = $pixi_fn
+    $filter[WP_FILTER_FILANG_FUNC] = $filang_fn
+    $filter[WP_FILTER_NAME] = $name
+    ret($filter)
+}
+
+WP_FILTER_RUN_MSG1 = "WP_FILTER_RUN: Filang support is currently in development\n"
+
+#define WP_FILTER_RUN(FILTER) \
+    if FILTER[WP_FILTER_ENABLED] >= 1 {\
+        if FILTER[WP_FILTER_IS_BUILTIN] >= 1 {\
+            $_func = FILTER[WP_FILTER_PIXI_FUNC];\
+            $_func();\
+        } else {\
+            logf(WP_FILTER_RUN_MSG1);\
+            halt;\
+        }\
+    }

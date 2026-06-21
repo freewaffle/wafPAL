@@ -1,0 +1,10 @@
+#include "core/consts.pixi"
+#include "core/math.pixi"
+#include "core/memory.pixi"
+#include "core/thread.pixi"
+#include "core/string.pixi"
+
+#include "types/event.pixi"
+#include "types/vcr.pixi"
+#include "types/effect.pixi"
+#include "types/filter.pixi"

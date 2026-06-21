@@ -1,0 +1,49 @@
+CLAMP_FAILURE_MSG = "CLAMP: $min > $max\n"
+
+#define WP_INCH(V) ((V) * PPI * UI_SCALE)
+
+#define WP_IN_RECT(X, Y, RX, RY, RW, RH) (((X >= RX) && (X <= RX + RW)) && ((Y >= RY) && (Y <= RY + RH)))
+#define WP_TERNARY(COND, A, B) ((A) * ((COND) >= 1) + (B) * ((COND) <= 0))
+// conditional value
+#define WP_CONDVAL(COND, VALUE) ((VALUE) * ((COND) >= 1))
+
+#define WP_MIN(A, B) (((B) * (A > B)) + ((A) * (A <= B)))
+#define WP_MAX(A, B) (((A) * (A > B)) + ((B) * (A <= B)))
+#define WP_CLAMP(MIN, MAX, VALUE, VAR) \
+    if MIN > MAX { \
+        logf(CLAMP_FAILURE_MSG);\
+        halt;\
+    } else { \
+        $_clamp_b = ((VALUE) * (MAX > VALUE)) + ((MAX) * (MAX <= VALUE));\
+        VAR       = ((MIN) * ((MIN) > $_clamp_b)) + ($_clamp_b * ((MIN) <= $_clamp_b));\
+    }
+
+// fn wp_min($a, $b) {
+//     ret( ($b * ($a > $b)) + ($a * ($a <= $b)) )
+//     /* if $a < $b {
+//         ret($b)
+//     } else {
+//         ret($a)
+//     } */
+// }
+
+// fn wp_max($a, $b) {
+//     ret( ($a * ($a > $b)) + ($b * ($a <= $b)) )
+//     /* if $a > $b {
+//         ret($a)
+//     } else {
+//         ret($b)
+//     } */
+// }
+
+// fn wp_clamp($min, $max, $value) {
+//     if $min > $max {
+//         logf("clamp: $min > $max\n")
+//         halt
+//     }
+//     // ($b * ($a > $b)) + ($a * ($a <= $b))
+//     $b = ($value * ($max > $value)) + ($max * ($max <= $value))
+//     // ($a * ($a > $b)) + ($b * ($a <= $b))
+//     $a = ($min * ($min > $b)) + ($b * ($min <= $b))
+//     ret($a /* wp_max($min, wp_min($max, $value)) */)
+// }

@@ -1,0 +1,117 @@
+#ifdef ENABLE_TESTS
+
+fn run_tests(/* vararg */) {
+    $argc = $0
+    if ($argc % 2) != 0 {
+        logf("run_tests: invalid arguments count (must be an even number)\n")
+        ret(-1)
+    } else {
+        $fails = 0
+
+        logf("[TESTS START]\n")
+        for ($argN = 0; $argN < $argc; $argN + 1) {
+            $cond = $[$argN]
+            $argN + 1; $func = $[$argN]
+            if $cond {
+                $funcN = ($argN + 1) div 2
+                logf("test %d:\n", $funcN)
+                $return = $func()
+                if $return == 1 {
+                    logf("test %d: OK\n", $funcN)
+                } else {
+                    logf("test %d: FAIL, code %d\n", $funcN, $return)
+                    $fails + 1
+                    if HALT_AFTER_FIRST_FAILED_TEST {
+                        halt
+                    }
+                }
+            }
+        }
+        logf("[TESTS END: %d failed]\n", $fails)
+
+        if $fails > 0 {
+            halt
+        }
+
+        ret
+    }
+}
+
+run_tests(
+    /* WP_MIN */
+    1, {
+        $t = "WP_MIN"
+        $r = WP_MIN(4, 2)
+        $e = 2
+        if $r == $e {
+            ret(1)
+        } else {
+            logf("%s: FAILED: %d\n", $t, $r)
+        }
+    },
+
+    /* WP_MAX */
+    1, {
+        $t = "WP_MAX"
+        $r = WP_MAX(4, 2)
+        $e = 4
+        if $r == $e {
+            ret(1)
+        } else {
+            logf("%s: FAILED: %d\n", $t, $r)
+        }
+    },
+
+    /* WP_CLAMP (1) */
+    1, {
+        $t = "WP_CLAMP (1)"
+        WP_CLAMP(0, 5, -5, $r)
+        $e = 0
+        if $r == $e {
+            ret(1)
+        } else {
+            logf("%s: FAILED: %d\n", $t, $r)
+        }
+    },
+
+    /* WP_CLAMP (2) */
+    1, {
+        $t = "WP_CLAMP (2)"
+        WP_CLAMP(0, 5, 0, $r)
+        $e = 0
+        if $r == $e {
+            ret(1)
+        } else {
+            logf("%s: FAILED: %d\n", $t, $r)
+        }
+    },
+
+    /* WP_CLAMP (3) */
+    1, {
+        $t = "WP_CLAMP (3)"
+        WP_CLAMP(0, 5, 2, $r)
+        $e = 2
+        if $r == $e {
+            ret(1)
+        } else {
+            logf("%s: FAILED: %d\n", $t, $r)
+        }
+    },
+
+    /* WP_CLAMP (4) */
+    1, {
+        $t = "WP_CLAMP (4)"
+        WP_CLAMP(0, 5, 10, $r)
+        $e = 5
+        if $r == $e {
+            ret(1)
+        } else {
+            logf("%s: FAILED: %d\n", $t, $r)
+        }
+    },
+
+    /* end */
+    0, {}
+)
+
+#endif // ENABLE_TESTS

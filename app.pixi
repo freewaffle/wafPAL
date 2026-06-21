@@ -1,0 +1,211 @@
+/* 3.8.6 */
+#define PIXI_TARGET_MAJOR 3
+#define PIXI_TARGET_MINOR 8
+#define PIXI_TARGET_PATCH 6
+
+/* 0.1.0 */
+#define WP_VER_MAJOR 0
+#define WP_VER_MINOR 1
+#define WP_VER_PATCH 0
+
+#define TIMER_RENDER_STATS 0
+
+#define FONT_SIZE 0.126
+
+#define SCREEN_DIV 1
+SCREEN = get_screen()
+// div factor
+SCREEN_DF = 1 / SCREEN_DIV
+
+CBCR_ALPHA = get_color(128, 0, 0)
+
+LOG_DELIM_STR = "--------------------------------\n"
+#define LOG_DELIM() logf(LOG_DELIM_STR)
+
+#define UPDATE_WINDOW_DIV() \
+    WINDOW_XDIV = WINDOW_XSIZE div 2;\
+    WINDOW_YDIV = WINDOW_YSIZE div 2;
+
+panel_shift = 0
+#define PANEL_PADDING 25
+#define PANEL_COMPUTE \
+    panel_size_left = WINDOW_XDIV + panel_shift;\
+
+/* modules --------------------------------- */
+#include "./modules/render.pixi"
+#include "./modules/ui.pixi"
+#include "./modules/tests.pixi"
+/* ----------------------------------------- */
+
+#ifndef ENABLE_TESTS
+
+fn app_init() {
+    LOG_DELIM()
+
+    logf("VM info:\n")
+    logf(
+        "\tPixilang v%d.%d.%d (target = %d.%d.%d)\n",
+        (PIXILANG_VERSION >> 24) & 0xFF,
+        (PIXILANG_VERSION >> 16) & 0xFF,
+        (PIXILANG_VERSION >> 8) & 0xFF,
+
+        PIXI_TARGET_MAJOR,
+        PIXI_TARGET_MINOR,
+        PIXI_TARGET_PATCH
+    )
+    logf("\trunning on  OS=%s  arch=%s\n", OS_NAME, ARCH_NAME)
+    logf("\tOpenGL support:  compile=%d  runtime=%d\n", OPENGL, (PIXILANG_INFO & PIXINFO_OPENGL) >= 1)
+    logf("\t%d bps\n", COLORBITS)
+
+    logf("APP info:\n")
+    logf(
+        "\twafPAL v%d.%d.%d\n",
+        WP_VER_MAJOR,
+        WP_VER_MINOR,
+        WP_VER_PATCH
+    )
+    logf("\n")
+
+    logf("[INIT START]\n")
+
+    // QA_CLOSE_VM is enough as we don't show any exit confirmation dialogs
+    // and don't request for user interaction at all
+    set_quit_action(QA_CLOSE_VM)
+
+    show_memory_debug_messages(1)
+    rand_seed(get_ticks())
+
+    set_pixel_size(SCREEN_DIV)
+    vsync(0)
+
+    UPDATE_WINDOW_DIV()
+
+    /* modules --------------------------------- */
+    ui_initialize(INIT, FONT_SIZE)
+    r_initialize(INIT)
+    // TODO: move evbank init & control into the render module
+    event_bank = wp_evbank_new("timeline", 1, r_final_ysize)
+    /* ----------------------------------------- */
+
+    start_timer(TIMER_RENDER_STATS)
+    r_playback = R_PLAY
+
+    logf("[INIT END]\n")
+}
+
+fn app_finish() {
+    logf("[DEINIT START]\n")
+
+    r_initialize(DEINIT)
+    ui_initialize(DEINIT)
+    wp_evbank_remove(event_bank)
+
+    logf("[DEINIT END]\n")
+
+    wp_print_memory_stats()
+
+    // ------------------------------------------------ //
+    // let our dear Pixilang finish its things... ----- //
+
+    LOG_DELIM()
+    exit(0)
+}
+
+fn app_loop() {
+    while get_event() {
+        if EVT[EVT_TYPE] == EVT_QUIT {
+            ret(0)
+        }
+        if EVT[EVT_TYPE] == EVT_SCREENRESIZE {
+            // win_xsize = WP_MIN(WINDOW_XSIZE, 1)
+            // win_ysize = WP_MIN(WINDOW_YSIZE, 1)
+            if resize(SCREEN, WP_MAX(WINDOW_XSIZE, 1), WP_MAX(WINDOW_YSIZE, 1)) != 0 {
+                logf("failed to resize screen\n")
+                //quit()
+            } else {
+                UPDATE_WINDOW_DIV()
+            }
+        }
+        ui_event_trigger()
+    }
+
+    if !r_ready {
+        logf("render is not ready for some reason\n")
+        ret(0) // r_initialize(INIT)
+    }
+
+    if get_timer(TIMER_RENDER_STATS) >= 1000 {
+        if r_times > 0 {
+            $avg_iters = r_iters / r_times
+            $avg_millis = r_millis / r_times
+            $fps = 1000 / $avg_millis
+            logf("%d fps - iters: %d; time: %d ms\n", $fps, $avg_iters, $avg_millis)
+        }
+
+        if r_tsr >= R_MAX_TSR_COUNT {
+            r_playback = R_PAUSE
+        }
+
+        r_reinit_telemetry()
+        start_timer(TIMER_RENDER_STATS)
+    }
+
+    mutex_lock(r_screen_mutex)
+        set_screen(SCREEN)
+        //t_scale(SCREEN_DF, SCREEN_DF, 1)
+        t_translate(-WINDOW_XSIZE div 2, -WINDOW_YSIZE div 2, 0)
+
+        panel_size_left = WINDOW_XDIV + panel_shift
+
+        clear(UI_DARK16)
+
+        pixi(
+            r_final_frame,
+            (WINDOW_XSIZE * 0.75) + panel_shift,
+            WINDOW_YDIV,
+            WHITE,
+            r_render_xsize / r_final_xsize,
+            r_render_ysize / r_final_ysize
+        )
+
+        fbox(0, 0, panel_size_left, WINDOW_YSIZE, UI_DARK32)
+
+        // panel delimiter
+        fbox(WINDOW_XDIV + panel_shift + -1, 0, 2, WINDOW_YSIZE, UI_DARK64)
+
+        ui_begin()
+
+        r_eff_y_noise[WP_EFFECT_VALUE] = ui_valtuner(
+            PANEL_PADDING, // x
+            PANEL_PADDING, // y
+            panel_size_left - PANEL_PADDING * 2, // width
+            0.2, // height (inches)
+            1, // accessible
+
+            UI_TAG_EFFECT,
+            "шо ты лысый плаки плаки", // label
+            r_eff_y_noise[WP_EFFECT_VALUE], // value
+            r_eff_y_noise[WP_EFFECT_MIN], // min
+            r_eff_y_noise[WP_EFFECT_MAX], // max
+            r_eff_y_noise[WP_EFFECT_ENABLED] // enabled
+        )
+        r_eff_y_noise[WP_EFFECT_ENABLED] = ui_valtuner_enabled
+
+        // if ui_button(550, PANEL_PADDING + 25, 350, 50, "получить ПОДАРОК", 1) {
+        //     logf("blyat suka\n")
+        // }
+
+        t_reset()
+    mutex_unlock(r_screen_mutex)
+
+    frame()
+    ret(1)
+}
+
+app_init()
+while 1 {
+    if !app_loop() { break }
+}
+app_finish()
+
+#endif // ENABLE_TESTS

@@ -1,0 +1,92 @@
+/* fields */
+
+#define __WP_EFFECT_FIELDS 16
+
+#define WP_EFFECT_ENABLED 0
+#define WP_EFFECT_TYPE 1
+#define WP_EFFECT_VALUE 2
+#define WP_EFFECT_MIN 3
+#define WP_EFFECT_MAX 4
+#define WP_EFFECT_CHANGE_ALONG_X 5
+#define WP_EFFECT_VALUP_STEP 6 // value update step
+
+/* types */
+
+#define WP_EFFTYPE_NUMBER  1
+#define WP_EFFTYPE_BOOLEAN 2
+
+fn wp_is_valid_type($type) {
+    ret($type >= WP_EFFTYPE_NUMBER && $type <= WP_EFFTYPE_BOOLEAN)
+}
+
+fn wp_effect_new($tag, $enabled, $type, $value, $min, $max) {
+    $ctag = ""
+    sprintf($ctag, "effect: %s", $tag)
+    $effect = wp_cnew(__WP_EFFECT_FIELDS, 1, INT16, $ctag)
+
+    if !wp_is_valid_type($type) {
+        logf("effect_new: invalid type \"%s\"\n", $type)
+        halt
+    }
+
+    $effect[WP_EFFECT_ENABLED] = $enabled
+    $effect[WP_EFFECT_TYPE] = $type
+    $effect[WP_EFFECT_VALUE] = $value
+    $effect[WP_EFFECT_MIN] = $min
+    $effect[WP_EFFECT_MAX] = $max
+    $effect[WP_EFFECT_CHANGE_ALONG_X] = 1
+    $effect[WP_EFFECT_VALUP_STEP] = 1
+
+    ret($effect)
+}
+
+#define WP_EFFECT_GET_VALUE(EFFECT, VAR, MUL) \
+    $_enabled = EFFECT[WP_EFFECT_ENABLED];\
+    $_type = EFFECT[WP_EFFECT_TYPE];\
+    if $_enabled { \
+        $_val = EFFECT[WP_EFFECT_VALUE];\
+        if $_type == WP_EFFTYPE_NUMBER { \
+            $_min = EFFECT[WP_EFFECT_MIN];\
+            $_max = EFFECT[WP_EFFECT_MAX];\
+            if $_min == 0 && $_max == 0 { \
+                VAR = $_val;\
+            } else { \
+                WP_CLAMP($_min, $_max, $_val, VAR);\
+            } \
+        } \
+        if $_type == WP_EFFTYPE_BOOLEAN { \
+            VAR = $_val != 0;\
+        } \
+    } else { \
+        VAR = 0;\
+    } \
+    VAR * MUL;
+
+/* fn wp_effect_get_value($effect) {
+    $enabled = $effect[WP_EFFECT_ENABLED]
+    $type = $effect[WP_EFFECT_TYPE]
+
+    if $enabled {
+        $val = $effect[WP_EFFECT_VALUE]
+
+        if wp_streq($type, "number") {
+            $min = $effect[WP_EFFECT_MIN]
+            $max = $effect[WP_EFFECT_MAX]
+            if $min == 0 && $max == 0 {
+                ret($val)
+            } else {
+                if $min > $max {
+                    logf("effect_get_value: min > max\n")
+                    halt
+                }
+                ret(wp_clamp($min, $max, $val))
+            }
+        }
+
+        if wp_streq($type, "boolean") {
+            ret($val != 0)
+        }
+    } else {
+        ret(0)
+    }
+} */

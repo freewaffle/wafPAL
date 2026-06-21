@@ -1,0 +1,91 @@
+/*
+структура таймлайна:
+
+[банк] --> [кадр 1] --> [строка 1]   --> [паттерн] --> [событие 1] --> параметры...
+                    |                              \-> [событие 2]
+                    |                              \-> [событие ..5]
+                    |
+                    |             h = высота кадра
+                    \-> [строка ..h] --> [паттерн] --> [событие 1] --> параметры...
+                                                   \-> [событие 2]
+                                                   \-> [событие ..5]
+*/
+
+#define __WP_EVENT_LENGTH 16 /* base */ + 16 /* args */
+
+#define WP_EVENT_SET_HDIFF 1
+
+// ----------------------------------------------------------
+
+fn wp_evpat_new() {
+    $pat = new(__WP_EVENT_LENGTH, 1, INT16)
+    if $pat != -1 {
+        clean($pat)
+        ret($pat)
+    } else {
+        ret(-1)
+    }
+}
+
+fn wp_evbank_new($tag, $frames, $lines) {
+    $ctag = ""
+    sprintf($ctag, "event bank: %s", $tag)
+    $bank = wp_cnew($lines, $frames, INT16, $ctag)
+    if $bank != -1 {
+        clean($bank, -1)
+
+        // в каждом кадре...
+        // for ($fr = 0; $fr < $frames; $fr + 1) {
+        //     // ...в каждой его строке должен быть...
+        //     for ($ln = 0; $ln < $lines; $ln + 1) {
+        //         // ... создан паттерн
+
+        //         // инициализировать сразу:
+        //         /*
+        //         $pat = wp_evpat_new()
+        //         if $pat != 1 {
+        //             logf("evbank_new: pattern [%d, %d] OK\n", $ln, $fr)
+        //             $bank[$ln, $fr] = $pat
+        //         } else {
+        //             logf("evbank_new: pattern allocation [%d, %d] failed!\n", $ln, $fr, $tag)
+        //         }
+        //         */
+
+        //         // инициализировать потом:
+        //         $bank[$ln, $fr] = -1
+        //     }
+        // }
+
+        ret($bank)
+    } else {
+        logf("evbank_new: \"%s\" allocation failed!\n", $tag)
+        exit(2)
+    }
+}
+
+fn wp_evbank_remove($bank) {
+    if $bank != -1 {
+        $lines  = get_xsize($bank)
+        $frames = get_ysize($bank)
+
+        // в каждом кадре...
+        for ($fr = 0; $fr < $frames; $fr + 1) {
+            // ...в каждой его строке должен быть...
+            for ($ln = 0; $ln < $lines; $ln + 1) {
+                // ... удален паттерн
+                $pat = $bank[$ln, $fr]
+                if $pat != -1 {
+                    logf("evbank_remove: %d: fr %d: removing patterns\n", $bank, $fr)
+                    remove($pat)
+                }
+            }
+        }
+
+        logf("evbank_remove: %d: removing bank container\n", $bank, $fr)
+        remove($bank)
+
+        logf("evbank_remove: %d: done\n", $bank)
+    } else {
+        logf("evbank_remove: bad container\n")
+    }
+}

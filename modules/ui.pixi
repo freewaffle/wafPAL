@@ -1,0 +1,192 @@
+#define C1(V) get_color(V, V, V)
+
+UI_DARK16 = C1(16)
+UI_DARK32 = C1(32)
+UI_DARK64 = C1(64)
+UI_DARK96 = C1(96)
+
+UI_GRAY      = C1(128)
+UI_LIGHTGRAY = C1(196)
+
+UI_TOUCH_HIGHLIGHT = C1(10)
+
+UI_ACCENT = #d77d23
+UI_ACCENT_BRIGHT = #ffc891
+
+#undef C1
+
+#define UI_TAG_EFFECT 1
+#define UI_TAG_FILTER 2
+
+__UI_MININCH = WP_INCH(0.1)
+
+__UI_FONT_MAIN = -1
+__UI_FONT_CYR = -1
+
+__UI_ICON_EFFECT = -1
+__UI_ICON_FILTER = -1
+
+/* ----------------------------------------- */
+
+/* mouse state ------------- */
+m_left_click = 0
+m_pos_x = 0
+m_pos_y = 0
+/* ------------------------- */
+
+ui_ready = 0
+ui_focused_wid = 0
+ui_wid = 0 // widget ID
+
+// flags set by widgets:
+ui_valtuner_enabled = 0
+
+fn ui_initialize($mode, $size) {
+    if $mode == INIT && !ui_ready {
+        logf("[UI INIT START]\n")
+
+        __UI_ICON_EFFECT = wp_cload("res/icons/effect.png", LOAD_FIRST_FRAME, SAFE)
+        __UI_ICON_FILTER = wp_cload("res/icons/filter.png", LOAD_FIRST_FRAME, SAFE)
+
+        __UI_FONT_MAIN = wp_cload("res/font.png", LOAD_FIRST_FRAME, SAFE)
+        __UI_FONT_CYR = wp_cload("res/font_cyr.png", LOAD_FIRST_FRAME, SAFE)
+        $size = PPI * UI_SCALE * $size
+
+        set_key_color(__UI_FONT_MAIN, BLACK)
+        set_font(0x20, __UI_FONT_MAIN, 16, 6, 0 /* def */, $size, $size)
+
+        set_key_color(__UI_FONT_CYR, BLACK)
+        set_font(0x410, __UI_FONT_CYR, 16, 4, 0 /* def */, $size, $size)
+
+        logf("[UI INIT END]\n")
+        ui_ready = 1
+        ret
+    }
+
+    if $mode == DEINIT && ui_ready {
+        logf("[UI DEINIT START]\n")
+
+        // idk is this safe or not
+        set_font(0x020, -1)
+        set_font(0x410, -1)
+
+        wp_cremove(__UI_FONT_MAIN)
+        wp_cremove(__UI_FONT_CYR)
+
+        wp_cremove(__UI_ICON_EFFECT)
+        wp_cremove(__UI_ICON_FILTER)
+
+        logf("[UI DEINIT END]\n")
+        ui_ready = 0
+        ret
+    }
+
+    logf("ui_initialize: invalid mode %d\n", $mode)
+}
+
+fn ui_event_trigger() {
+    if EVT[EVT_TYPE] == EVT_MOUSEBUTTONDOWN || EVT[EVT_TYPE] == EVT_MOUSEBUTTONUP {
+        m_left_click = EVT[EVT_TYPE] == EVT_MOUSEBUTTONDOWN && EVT[EVT_KEY] == KEY_MOUSE_LEFT
+    }
+    if EVT[EVT_TYPE] == EVT_MOUSEMOVE {
+        m_pos_x = EVT[EVT_X] * SCREEN_DIV + WINDOW_XDIV
+        m_pos_y = EVT[EVT_Y] * SCREEN_DIV + WINDOW_YDIV
+    }
+}
+
+#define WIDGET_HEADER \
+    ui_wid + 1;\
+    \
+    $touching = WP_IN_RECT(m_pos_x, m_pos_y, $x, $y, $width, $height);\
+    \
+    $focused = WP_TERNARY(ui_focused_wid == 0,\
+        /* then */ WP_IN_RECT(m_pos_x, m_pos_y, $x, $y, $width, $height),\
+        /* else */ ui_focused_wid == ui_wid\
+    );\
+    \
+    $clicking = m_left_click && $accessible && $focused
+#define WIDGET_ACQ_FOCUS ui_focused_wid = ui_wid /* me */
+#define WIDGET_REL_FOCUS if ui_focused_wid == ui_wid /* me */ { ui_focused_wid = 0 }
+
+fn ui_begin() {
+    ui_wid = 0
+}
+
+fn ui_button($x, $y, $width, $height, $text, $accessible) {
+    WIDGET_HEADER
+
+    fbox($x, $y, $width, $height, WP_TERNARY($touching, UI_DARK32, UI_DARK16))
+    print($text, $x + $width div 2, $y + $height div 2, WP_TERNARY($accessible, WHITE, UI_GRAY))
+    box($x, $y, $width, $height, UI_DARK96)
+
+    if $clicking {
+        m_left_click = 0
+        ret(1)
+    }
+    ret(0)
+}
+
+// value tuner
+fn ui_valtuner($x, $y, $width, $height, $accessible, $tag, $label, $value, $min, $max, $enabled) {
+    $text_ysize = get_text_ysize($label, TOP | LEFT)
+    $text_ysize2 = $text_ysize * 1.5
+    $y + $text_ysize2
+
+    $height * PPI * UI_SCALE
+
+    $mouse_mul = (m_pos_x - $x) / $width
+    $value_mul = $value / $max
+
+    $toggle_padding = 2
+    $toggle_x = $x
+    $toggle_y = $y - $text_ysize2 - $toggle_padding
+    $toggle_width  = WP_INCH(0.5)
+    $toggle_height = $text_ysize + $toggle_padding*2
+    $toggle_text = WP_TERNARY($enabled, "ON", "OFF")
+    // toggle itself:
+    if ui_button($toggle_x, $toggle_y, $toggle_width, $toggle_height, $toggle_text, $accessible) {
+        $enabled = !$enabled
+    }
+    
+    WIDGET_HEADER
+
+    if $tag > 0 {
+        $tag_icon = -1
+        if $tag == UI_TAG_EFFECT { $tag_icon = __UI_ICON_EFFECT }
+        if $tag == UI_TAG_FILTER { $tag_icon = __UI_ICON_FILTER }
+        if $tag_icon != -1 {
+            $tag_spacing = get_xsize($tag_icon) + __UI_MININCH
+            $px = $x + $toggle_width + __UI_MININCH + get_xsize($tag_icon)/2
+            $py = $y - $text_ysize2 + $text_ysize/2
+            pixi($tag_icon, $px, $py, UI_LIGHTGRAY)
+        } else {
+            logf("ui_valtuner: unrecognized tag %d\n", $tag)
+            ret
+        }
+    } else {
+        $tag_spacing = 0
+    }
+
+    $value_label = ""
+    sprintf($value_label, "%.2f", $value)
+
+    print($label, $x + $toggle_width + $tag_spacing + __UI_MININCH, $y - $text_ysize2, WP_TERNARY($accessible, WHITE, UI_GRAY), TOP | LEFT)
+    print($value_label, $x + $width, $y - $text_ysize2, UI_GRAY, TOP | RIGHT)
+    
+    fbox($x, $y, $width, $height, WP_TERNARY($touching, UI_DARK32, UI_DARK16))
+    fbox($x, $y, $width * $value_mul, $height, WP_TERNARY($clicking, UI_ACCENT_BRIGHT, UI_ACCENT))
+    box( $x, $y, $width, $height, WP_TERNARY($touching, UI_GRAY, UI_DARK96))
+
+    if $clicking {
+        WIDGET_ACQ_FOCUS
+        WP_CLAMP($min, $max, $max * $mouse_mul, $value)
+    } else {
+        WIDGET_REL_FOCUS
+    }
+    ui_valtuner_enabled = $enabled
+    ret($value)
+}
+
+#undef WIDGET_HEADER
+#undef WIDGET_ACQ_FOCUS
+#undef WIDGET_REL_FOCUS

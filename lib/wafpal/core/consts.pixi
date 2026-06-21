@@ -1,0 +1,5 @@
+#define INIT   1
+#define DEINIT 0
+
+#define SAFE 1
+#define UNSAFE 0

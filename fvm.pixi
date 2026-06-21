@@ -1,0 +1,239 @@
+/* Filang (The Filter Language; part of the WafPAL project) */
+
+#define FVM_CMD_DISCARD         0
+#define FVM_CMD_RET             1
+#define FVM_CMD_ADD             2
+
+#define FVM_FARTHEST_CMD        2
+
+#define FVM_TYPE_VAR            0
+#define FVM_TYPE_EXPR           1
+#define FVM_TYPE_NUM            2
+
+#define FVM_ALLOC_STEP          4
+
+fvm_ticks_per_sec = 32
+
+fn fvm_arg_new($type, $value) {
+    $arg = wp_cnew(2, 1, FLOAT32, "FVM command arg")
+    remove_props($arg)
+
+    $type = floor($type)
+    if $type >= 0 && $type <= FVM_TYPE_NUM {
+        $arg[0] = $type
+    } else {
+        logf("fvm_arg_new: unrecognized argument type: %d\n", $type)
+        ret(-1)
+    }
+
+    $arg[1] = $value
+
+    ret($arg)
+}
+
+fn fvm_cmd_new($kind) {
+    $xsize = 1 /* kind */ + FVM_ALLOC_STEP /* args */
+    $cmd = wp_cnew($xsize, 1, INT16, "FVM command", -1)
+    remove_props($cmd)
+
+    $kind = floor($kind)
+    if $kind >= 0 && $kind <= FVM_FARTHEST_CMD {
+        $cmd[0] = $kind
+    } else {
+        logf("fvm_cmd_new: unrecognized command kind: %d\n", $kind)
+        ret(-1)
+    }
+
+    ret($cmd)
+}
+
+fn fvm_cmd_destroy($cmd) {
+    if $cmd <= 0 { ret }
+
+    for ($an = 1; $an < get_xsize($cmd); $an + 1) {
+        remove($cmd[$an])
+    }
+
+    remove($cmd)
+}
+
+/*
+Adds argument `$arg` into command `$cmd`.
+
+First, it travels through all command's argument slots to find a free one.
+If found, inserts the argument `$arg` into that slot.
+If not, all slots are considered to be busy, and the command is resized
+to fit the new argument. After resize succeeds, the function calls itself
+to finally insert the argument, with `$no_resize` set to 1 to prevent
+recursion.
+
+Returns -1 if failed (or invalid arguments passed), providing error details
+in the log, and 0 if succeed.
+*/
+fn fvm_cmd_add_arg($cmd, $arg, $no_resize) {
+    if $cmd <= 0 {
+        logf("fvm_cmd_add_arg: invalid $cmd\n")
+        ret(-1)
+    }
+    if $arg <= 0 {
+        logf("fvm_cmd_add_arg: invalid $arg\n")
+        ret(-1)
+    }
+
+    // search for free arg slot:
+    $xsize = get_xsize($cmd)
+    $slot = -1
+    for ($an = 1; $an < $xsize; $an + 1) {
+        $slot_ptr = $cmd[$an]
+        if $slot_ptr <= 0 {
+            // free slot!
+            $slot = $an
+            break
+        }
+    }
+
+    if $slot != -1 {
+        /* found free slot */
+        $cmd[$slot] = $arg
+        ret(0)
+    } else {
+        if !$no_resize {
+            $xsize2 = $xsize + FVM_ALLOC_STEP
+            if resize($cmd, $xsize2) == 0 /* ok */ {
+                // try again, now with free slots:
+                ret(fvm_cmd_add_arg($cmd, $arg, 1 /* no resize */))
+            } else {
+                logf("fvm_cmd_add_arg: failed to add free arg slots (%d -> %d)\n", $xsize, $xsize2)
+                ret(-1)
+            }
+        } else {
+            logf("fvm_cmd_add_arg: no free arg slots found and can't add new ones\n")
+            ret(-1)
+        }
+    }
+}
+
+fn fvm_chunk_new() {
+    $chunk = wp_cnew(FVM_ALLOC_STEP, 1, INT16, "FVM chunk")
+    remove_props($chunk)
+    $chunk.length = 0
+    ret($chunk)
+}
+
+fn fvm_chunk_destroy($chunk) {
+    if $chunk <= 0 { ret }
+
+    for ($cn = 0; $cn < $chunk.length; $cn + 1) {
+        $cmd = $chunk[$cn]
+        if $cmd > 0 {
+            fvm_cmd_destroy($cmd)
+        }
+    }
+
+    remove($chunk)
+}
+
+fn fvm_chunk_push($chunk, $cmd) {
+    if $chunk <= 0 {
+        logf("fvm_chunk_push: invalid $chunk\n")
+        ret(-1)
+    }
+    if $cmd <= 0 {
+        logf("fvm_chunk_push: invalid $cmd\n")
+        ret(-1)
+    }
+
+    $pos = $chunk.length
+
+    if $pos >= get_xsize($chunk) {
+        if resize($chunk, $pos + 1 + FVM_ALLOC_STEP, 1) == 1 /* error */ {
+            logf("fvm_chunk_push: failed to resize chunk\n")
+            ret(-1)
+        }
+    }
+
+    $chunk[$pos] = $cmd
+    $chunk.length + 1
+    ret(0)
+}
+
+fn fvm_chunk_remove($chunk, $pos) {
+    if $chunk <= 0 {
+        logf("fvm_chunk_remove: invalid $chunk\n")
+        ret(-1)
+    }
+
+    if $pos >= 0 && $pos < get_xsize($chunk) {
+        fvm_cmd_destroy($chunk[$pos])
+    }
+}
+
+show_memory_debug_messages(0)
+
+chunk = fvm_chunk_new()
+
+fvm_chunk_push(chunk, fvm_cmd_new(FVM_CMD_DISCARD))
+fvm_chunk_push(chunk, fvm_cmd_new(FVM_CMD_ADD))
+fvm_chunk_push(chunk, fvm_cmd_new(FVM_CMD_RET))
+
+#define CMD_FOOTER \
+    fvm_chunk_remove(chunk, $cn);\
+    sleep(1000 / fvm_ticks_per_sec);\
+    continue;
+
+FVM_GET_ARG_VALUE_MSG1 = "FVM_GET_ARG_VALUE: expected type %d, got %d\n"
+FVM_GET_ARG_VALUE_MSG2 = "FVM_GET_ARG_VALUE: out of bounds (ARG_N = %d)\n"
+
+#define FVM_GET_ARG_VALUE(VAR, CMD, ARG_N, EXPECTED_TYPE) \
+    $_arg = CMD[ARG_N];\
+    if $_arg > 0 || (ARG_N) == 0 {\
+        $_arg_type  = $_arg[0];\
+        $_arg_value = $_arg[1];\
+        if $_arg_type == (EXPECTED_TYPE) {\
+            VAR = $_arg_value;\
+        } else {\
+            logf(FVM_GET_ARG_VALUE_MSG1, (EXPECTED_TYPE), $_arg_type);\
+            VAR = -1;\
+        }\
+    } else {\
+        logf(FVM_GET_ARG_VALUE_MSG2, (ARG_N));\
+        VAR = -1;\
+    }
+
+t1 = get_ticks()
+for ($cn = 0; $cn < chunk.length; $cn + 1) {
+    $cmd = chunk[$cn];
+    $cmd_kind = $cmd[0]
+
+    // logf("-> %d\n", $cmd_kind)
+
+    if $cmd_kind == FVM_CMD_DISCARD {
+        // do nothing
+        CMD_FOOTER
+    }
+
+    if $cmd_kind == FVM_CMD_RET {
+        // TODO: return from subroutine
+        break
+        CMD_FOOTER
+    }
+
+    if $cmd_kind == FVM_CMD_ADD {
+        FVM_GET_ARG_VALUE($receiver, $cmd, 1, FVM_TYPE_VAR)
+        //$receiver_arg = $cmd[1]
+        CMD_FOOTER
+    }
+
+    logf("FVM: unresolved command kind: %d\n", $cmd_kind)
+    CMD_FOOTER
+}
+t2 = get_ticks()
+spent_ticks = t2 - t1
+spent_millis = (spent_ticks * 1000) div get_tps()
+logf("-> %d ms (%d ticks)\n", spent_millis, spent_ticks)
+
+fvm_chunk_destroy(chunk)
+wp_print_memory_stats()
+logf("--------------------------------\n")
+
+#undef CMD_FOOTER

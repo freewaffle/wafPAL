@@ -1,0 +1,24 @@
+fn wp_thread_create($func, $data, $flags, $tag) {
+    logf("thread_create: \"%s\"\n", $tag)
+    $thread = thread_create($func, $data, $flags)
+    if $thread != -1 {
+        ret($thread)
+    } else {
+        logf("thread_create: \"%s\" failed!\n", $tag)
+        halt
+    }
+}
+
+fn wp_thread_destroy($thread, $timeout, $tag) {
+    logf("thread_destroy: \"%s\"\n", $tag)
+    if $thread != -1 {
+        $rv = thread_destroy($thread, $timeout)
+        if $rv == 0 /* succeed */ || $rv == 1 /* reached timeout */ {
+            ret(0)
+        } else {
+            ret(-1)
+        }
+    } else {
+        logf("thread_destroy: bad thread\n")
+    }
+}

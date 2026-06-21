@@ -1,0 +1,486 @@
+/* CONSTANTS -------------------------------------- */
+
+#define R_PAUSE 0
+#define R_PLAY 1
+#define R_STEADY 2 // do render, but don't load next frame
+#define R_ONESHOT 3 // do render once and don't load next frame
+
+/* PARAMETERS ------------------------------------- */
+
+#define R_MAX_RENDER_TIME 500 // ms
+#define R_MAX_TSR_COUNT 10 // per second
+
+r_set_render_size(768, 576)
+r_render_fps = 60
+r_rescale(0.35)
+
+r_interp = RESIZE_COLOR_INTERP2
+// ...INTERP1: blocky, fast (good for preview)
+// ...INTERP2: linear, slow (best for render)
+
+r_y_interlace_enabled = 1
+r_y_interlace_tick = 1
+
+r_test_interlace = 0
+
+/* TELEMETRY -------------------------------------- */
+
+r_ready = 0
+r_frames = 0
+
+fn r_reinit_telemetry() {
+    r_times  = 0
+    r_iters  = 0
+    r_millis = 0
+    r_tsr    = 0 // "too slow render" signal count
+}
+r_reinit_telemetry()
+
+/* MULTI-THREADING -------------------------------- */
+
+r_framegen = -1
+r_running  = 0
+r_playback = R_PAUSE
+
+r_request_rescale = 0
+
+r_screen_mutex = -1
+
+/* CONTAINERS ------------------------------------- */
+
+/* RENDER PIPELINE:
+input
+-> intra  (different dims, YCbCr)
+-> middle (output buffer)
+--> final_* (YCbCr, equal dims)
+--> final_frame (RGB, ready for UI render)
+*/
+
+r_final_frame = -1
+r_final_y = -1
+r_final_cb = -1
+r_final_cr = -1
+
+r_middle_y = -1
+r_middle_cb = -1
+r_middle_cr = -1
+
+r_intra_y = -1
+r_intra_cb = -1
+r_intra_cr = -1
+
+r_input_frame = -1
+r_input_y = -1
+r_input_cb = -1
+r_input_cr = -1
+
+/* EFFECTS & TIMELINE ----------------------------- */
+
+r_effects_enabled = 1
+
+r_eff_y_blur    = -1
+r_eff_y_spread  = -1
+r_eff_y_noise   = -1
+
+r_eff_cx_blur   = -1
+r_eff_cx_spread = -1
+r_eff_cx_noise  = -1
+
+r_this_vcr = -1
+
+r_filters = -1
+
+/* ------------------------------------------------ */
+
+fn r_framegen_fn() {
+    r_running = 1
+
+    while r_running {
+        if r_request_rescale {
+            logf("framegen: rescaling\n")
+
+            resize(r_final_frame, r_final_xsize, r_final_ysize)
+            resize(r_final_y,  r_final_xsize, r_final_ysize)
+            resize(r_final_cb, r_final_xsize, r_final_ysize)
+            resize(r_final_cr, r_final_xsize, r_final_ysize)
+
+            resize(r_middle_y,  r_middle_y_xsize, r_middle_y_ysize)
+            resize(r_middle_cb, r_middle_y_xsize, r_middle_y_ysize)
+            resize(r_middle_cr, r_middle_y_xsize, r_middle_y_ysize)
+
+            resize(r_intra_y,  r_middle_y_xsize, r_middle_y_ysize)
+            resize(r_intra_cb, r_middle_y_xsize, r_middle_y_ysize)
+            resize(r_intra_cr, r_middle_y_xsize, r_middle_y_ysize)
+
+            resize(r_input_frame, r_final_xsize, r_final_ysize, PIXEL, RESIZE_COLOR_INTERP2)
+            resize(r_input_y,  r_final_xsize, r_final_ysize)
+            resize(r_input_cb, r_final_xsize, r_final_ysize)
+            resize(r_input_cr, r_final_xsize, r_final_ysize)
+
+            r_request_rescale = 0
+        }
+
+        // effector() params:
+
+        $e_color = WHITE
+        $e_x = -r_middle_y_xsize / 2
+        $e_y = -r_middle_y_ysize / 2 + $y
+        $e_xsize = r_middle_y_xsize
+        $e_ysize = 1
+
+        if r_ready && (
+            r_playback == R_PLAY ||
+            r_playback == R_STEADY ||
+            r_playback == R_ONESHOT
+        ) {
+            $t1 = get_ticks()
+            $y_step = 1
+            $y_start = 0
+
+            if r_y_interlace_enabled {
+                $y_step = 2
+                if r_y_interlace_tick == 1 {
+                    $y_start + 1
+                    r_y_interlace_tick = 0
+                } else {
+                    r_y_interlace_tick = 1
+                }
+            }
+
+            $iters = 0
+
+            split_ycbcr(0 /* frame -> YCbCr */, r_input_frame, r_input_y, r_input_cb, r_input_cr)
+            copy_and_resize(r_intra_y  /* to */, r_input_y  /* from */, r_interp)
+            copy_and_resize(r_intra_cb /* to */, r_input_cb /* from */, r_interp)
+            copy_and_resize(r_intra_cr /* to */, r_input_cr /* from */, r_interp)
+
+            if r_test_interlace {
+                clean(r_middle_y)
+                clean(r_middle_cb)
+                clean(r_middle_cr)
+            }
+
+            $rand_float = rand() / 32767 /* max */
+
+            for ($y = $y_start; $y < r_middle_y_ysize && r_running; $y + $y_step) {
+                $shift = r_this_vcr[WP_VCR_X_SHIFT]
+                $y_factor = r_this_vcr[WP_VCR_BRIGHTNESS]
+
+                // swapped branches for readability, so variable
+                // definitions visually appear first
+                if !r_effects_enabled {
+                    $eff_y_blur      = 0
+                    $eff_y_spread    = 0
+                    $eff_y_noise     = 0
+                    $eff_y_noise_cax = 0 // change along X
+                    $eff_y_noise_vus = 1 // value update step
+
+                    $eff_cx_blur      = 0
+                    $eff_cx_spread    = 0
+                    $eff_cx_noise     = 0
+                    $eff_cx_noise_cax = 0 // change along X
+                } else {
+                    WP_EFFECT_GET_VALUE(r_eff_y_blur,   $eff_y_blur,   r_size_mul)
+                    WP_EFFECT_GET_VALUE(r_eff_y_spread, $eff_y_spread, r_size_mul)
+                    WP_EFFECT_GET_VALUE(r_eff_y_noise,  $eff_y_noise,  1)
+                    $eff_y_noise_cax = r_eff_y_noise[WP_EFFECT_CHANGE_ALONG_X]
+                    $eff_y_noise_vus = r_eff_y_noise[WP_EFFECT_VALUP_STEP]
+
+                    WP_EFFECT_GET_VALUE(r_eff_cx_blur,   $eff_cx_blur,   r_size_mul)
+                    WP_EFFECT_GET_VALUE(r_eff_cx_spread, $eff_cx_spread, r_size_mul)
+                    WP_EFFECT_GET_VALUE(r_eff_cx_noise,  $eff_cx_noise,  1)
+                    $eff_cx_noise_cax = r_eff_cx_noise[WP_EFFECT_CHANGE_ALONG_X]
+                }
+
+                for ($x = 0; $x < r_middle_y_xsize && r_running; $x + 1) {
+                    $cy = BLACK
+                    $cb = CBCR_ALPHA
+                    $cr = CBCR_ALPHA
+
+                    $cx_inbounds = $x < r_middle_cx_xsize
+
+                    // shift x
+                    $sx = $x - $shift
+                    if $sx >= 0 {
+                        $cy = r_intra_y[$sx,  $y]
+                        if $cx_inbounds {
+                            $cb = r_intra_cb[$sx, $y]
+                            $cr = r_intra_cr[$sx, $y]
+                        }
+                    }
+
+                    if r_effects_enabled {
+                        $rand_float = rand() / 32767 /* max */
+                        $explicit_compute = $x == 0 && !$eff_y_noise_vus
+
+                        if $explicit_compute || (
+                            ($eff_y_noise_cax && $x > 0) ||
+                            ($eff_y_noise_vus && mod($y, $eff_y_noise_vus) == 0 && $x == 0)
+                        ) {
+                            $y_noise = $eff_y_noise * (0.5 - $rand_float)
+                        }
+
+                        if $explicit_compute || ($x > 0 && $eff_cx_noise_cax) {
+                            $cx_noise = $eff_cx_noise * (0.5 - $rand_float)
+                        }
+
+                        $cy + $y_noise
+                        $cb + $cx_noise
+                        $cr + $cx_noise
+
+                        /* ------------------------- */
+
+                        WP_CLAMP(0, 255, $cy, $cy)
+                        WP_CLAMP(0, 255, $cb, $cb)
+                        WP_CLAMP(0, 255, $cr, $cr)
+                    }
+
+                    r_middle_y[$x, $y] = $cy
+                    if $cx_inbounds {
+                        r_middle_cb[$x, $y] = $cb
+                        r_middle_cr[$x, $y] = $cr
+                    }
+
+                    $iters + 1
+                }
+
+                if !r_running { break }
+
+                if r_effects_enabled {
+                    mutex_lock(r_screen_mutex)
+                        $prev_screen = get_screen()
+
+                        set_screen(r_middle_y)
+                        effector(EFF_SPREAD_RIGHT, $eff_y_spread, $e_color, $e_x, $e_y, $e_xsize, $e_ysize)
+                        effector(EFF_HBLUR, $eff_y_blur, $e_color, $e_x, $e_y, $e_xsize, $e_ysize)
+
+                        set_screen(r_middle_cb)
+                        effector(EFF_SPREAD_RIGHT, $eff_cx_spread, $e_color, $e_x, $e_y, $e_xsize, $e_ysize)
+                        effector(EFF_HBLUR, $eff_cx_blur, $e_color, $e_x, $e_y, $e_xsize, $e_ysize)
+
+                        set_screen(r_middle_cr)
+                        effector(EFF_SPREAD_RIGHT, $eff_cx_spread, $e_color, $e_x, $e_y, $e_xsize, $e_ysize)
+                        effector(EFF_HBLUR, $eff_cx_blur, $e_color, $e_x, $e_y, $e_xsize, $e_ysize)
+
+                        set_screen($prev_screen)
+                    mutex_unlock(r_screen_mutex)
+                }
+
+                $iters + 1
+
+                $t2 = get_ticks()
+                $spent_ticks = $t2 - $t1
+                $millis = ($spent_ticks * 1000) div get_tps()
+                if $millis >= R_MAX_RENDER_TIME {
+                    r_tsr + 1
+                    logf("framegen: too slow render! (%d ms, max = %d ms)\n", $millis, R_MAX_RENDER_TIME)
+                    break
+                }
+            }
+
+            for ($n = 0; $n < get_xsize(r_filters); $n+1) {
+                $filter = r_filters[$n]
+                if $filter <= 0 { continue }
+
+                if $filter[WP_FILTER_MODE] == WP_FILTMODE_FULLFRAME {
+                   WP_FILTER_RUN($filter)
+                }
+            }
+
+            mutex_lock(r_screen_mutex)
+                copy_and_resize(r_final_y,  r_middle_y,  r_interp)
+                copy_and_resize(r_final_cb, r_middle_cb, r_interp)
+                copy_and_resize(r_final_cr, r_middle_cr, r_interp)
+                split_ycbcr(1 /* frame <- YCbCr */, r_final_frame, r_final_y, r_final_cb, r_final_cr)
+            mutex_unlock(r_screen_mutex)
+
+            r_frames + 1
+            r_iters  + $iters
+            r_times  + 1
+            r_millis + $millis
+        }
+
+        if r_playback == R_ONESHOT && r_frames >= 2 {
+            r_playback = R_PAUSE
+        }
+
+        if r_running {
+            sleep(1000 div r_render_fps)
+        }
+    }
+}
+
+fn r_initialize($mode) {
+    if $mode == INIT {
+        if r_ready { ret }
+
+        logf("[RENDER INIT START]\n")
+
+        r_screen_mutex = mutex_create()
+
+        r_final_frame = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "output frame")
+        r_final_y  = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "output Y")
+        r_final_cb = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "output Cb")
+        r_final_cr = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "output Cr")
+
+        r_middle_y  = wp_cnew(r_middle_y_xsize,  r_middle_y_ysize,  PIXEL, "middle Y")
+        r_middle_cb = wp_cnew(r_middle_cx_xsize, r_middle_cx_ysize, PIXEL, "middle Cb")
+        r_middle_cr = wp_cnew(r_middle_cx_xsize, r_middle_cx_ysize, PIXEL, "middle Cr")
+
+        r_intra_y  = wp_cnew(r_middle_y_xsize,  r_middle_y_ysize,  PIXEL, "intra Y")
+        r_intra_cb = wp_cnew(r_middle_cx_xsize, r_middle_cx_ysize, PIXEL, "intra Cb")
+        r_intra_cr = wp_cnew(r_middle_cx_xsize, r_middle_cx_ysize, PIXEL, "intra Cr")
+
+        r_input_frame = wp_cload("examples/PM5544.png", LOAD_FIRST_FRAME, SAFE)
+        if r_input_frame == -1 {
+            halt
+        }
+
+        r_input_xsize = get_xsize(r_input_frame)
+        r_input_ysize = get_ysize(r_input_frame)
+        if r_input_xsize != r_final_xsize || r_input_ysize != r_final_ysize {
+            logf(
+                "scaling input to match final size: (in) %dx%d -> (out) %dx%d\n",
+                r_input_xsize, r_input_ysize, // "(in) %dx%d"
+                r_final_xsize, r_final_ysize  // "(out) %dx%d"
+            )
+            resize(r_input_frame, r_final_xsize, r_final_ysize, PIXEL, r_interp)
+        }
+
+        r_input_y  = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "input Y")
+        r_input_cb = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "input Cb")
+        r_input_cr = wp_cnew(r_final_xsize, r_final_ysize, PIXEL, "input Cr")
+
+        r_eff_y_blur    = wp_effect_new("Y blur",    1, WP_EFFTYPE_NUMBER, 3, 0, r_middle_y_xsize)
+        r_eff_y_spread  = wp_effect_new("Y spread",  0, WP_EFFTYPE_NUMBER, 3, 0, r_middle_y_xsize)
+        r_eff_y_noise   = wp_effect_new("Y noise",   0, WP_EFFTYPE_NUMBER, 32, 0, 384)
+
+        r_eff_cx_blur   = wp_effect_new("Cx blur",   1, WP_EFFTYPE_NUMBER, 3,  0, r_middle_cx_xsize)
+        r_eff_cx_spread = wp_effect_new("Cx spread", 0, WP_EFFTYPE_NUMBER, 3,  0, r_middle_cx_xsize)
+        r_eff_cx_noise  = wp_effect_new("Cx noise",  0, WP_EFFTYPE_NUMBER, 96, 0, 384)
+
+        // current frame
+        r_this_vcr = wp_vcr_new("this VCR")
+        r_this_vcr[WP_VCR_X_SHIFT] = 0.0
+        r_this_vcr[WP_VCR_BRIGHTNESS] = 0.0 // 0.95
+
+        r_filters = wp_cnew(1, 1, INT16, "WafPAL filters", -1)
+
+        /*
+        wp_filter_new(
+            $name,
+            $enabled,
+            $mode,
+            $is_builtin,
+            $pixi_fn,
+            $filang_fn
+        )
+        */
+
+        r_filters[0] = wp_filter_new(
+            "test",
+            1, // enabled?
+            WP_FILTMODE_FULLFRAME,
+            1, // is builtin?
+            {},
+            -1 // filang fn
+        )
+
+        r_framegen = thread_create(r_framegen_fn, -1)
+        if r_framegen == -1 {
+            logf("r_initialize: failed to create framegen thread\n")
+            halt
+        }
+
+        r_ready = 1
+        logf("[RENDER INIT END]\n")
+        ret
+    }
+
+    if $mode == DEINIT {
+        if !r_ready { ret }
+
+        logf("[RENDER DEINIT START]\n")
+
+        $timeout = 2000
+        logf("r_initialize: destroying framegen thread (%d ms)...\n", $timeout)
+
+        $t1 = get_ticks()
+        r_running = 0
+        $rv = thread_destroy(r_framegen, $timeout)
+        $t2 = get_ticks()
+
+        if $rv == 1 {
+            logf("r_initialize: framegen timeout!\n")
+        } else {
+            logf("r_initialize: took %d ms\n", (($t2 - $t1) * 1000) div get_tps())
+        }
+
+        mutex_destroy(r_screen_mutex)
+
+        wp_cremove(r_final_frame)
+        wp_cremove(r_final_y)
+        wp_cremove(r_final_cb)
+        wp_cremove(r_final_cr)
+
+        wp_cremove(r_middle_y)
+        wp_cremove(r_middle_cb)
+        wp_cremove(r_middle_cr)
+
+        wp_cremove(r_intra_y)
+        wp_cremove(r_intra_cb)
+        wp_cremove(r_intra_cr)
+        wp_cremove(r_input_frame)
+
+        wp_cremove(r_input_y)
+        wp_cremove(r_input_cb)
+        wp_cremove(r_input_cr)
+
+        wp_cremove(r_eff_y_blur)
+        wp_cremove(r_eff_y_spread)
+        wp_cremove(r_eff_y_noise)
+
+        wp_cremove(r_eff_cx_blur)
+        wp_cremove(r_eff_cx_spread)
+        wp_cremove(r_eff_cx_noise)
+
+        wp_cremove(r_this_vcr)
+
+        for ($n = 0; $n < get_xsize(r_filters); $n+1) {
+            wp_cremove(r_filters[$n])
+        }
+
+        r_ready = 0
+        logf("[RENDER DEINIT END]\n")
+        ret
+    }
+
+    logf("r_initialize: invalid mode %d\n", $mode)
+}
+
+fn r_set_render_size($x, $y) {
+    r_render_xsize = $x
+    r_render_ysize = $y
+}
+
+fn r_rescale($factor) {
+    r_size_mul = $factor
+    
+    r_final_xsize = floor(r_render_xsize * r_size_mul)
+    r_final_ysize = floor(r_render_ysize * r_size_mul)
+    if (r_final_xsize % 2) != 0 {
+        logf("r_rescale: odd r_final_xsize\n")
+        r_final_xsize = WP_MAX(1, r_final_xsize - 1)
+    }
+    if (r_final_ysize % 2) != 0 {
+        logf("r_rescale: odd r_final_ysize\n")
+        r_final_ysize = WP_MAX(1, r_final_ysize - 1)
+    }
+
+    r_middle_y_xsize  = r_final_xsize div 2 // = 384
+    r_middle_y_ysize  = r_final_ysize
+    r_middle_cx_xsize = r_final_xsize div 8 // = 96
+    r_middle_cx_ysize = r_final_ysize
+
+    r_request_rescale = 1
+}
